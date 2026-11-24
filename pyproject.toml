@@ -7,7 +7,9 @@ authors = [
     { name = "New-Rook", email = "87036308+New-Rook@users.noreply.github.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "fastapi[standard]>=0.165.0",
+]
 
 [project.scripts]
 notes-api = "notes_api:main"
@@ -27,3 +29,6 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 strict = true
+
+[tool.fastapi]
+entrypoint = "notes_api.main:app"
