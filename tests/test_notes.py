@@ -28,7 +28,7 @@ def test_read_missing_note_returns_404() -> None:
     assert response.status_code == 404
 
 
-def test_create_note_with_empty_title_returns_404() -> None:
+def test_create_note_with_empty_title_returns_422() -> None:
     response = client.post("/notes", json={"title": "", "body": "Milk"})
     assert response.status_code == 422
 
