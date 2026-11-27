@@ -5,15 +5,16 @@ from fastapi.testclient import TestClient
 
 from notes_api import main
 from notes_api.models import Note
+from notes_api.routers import notes as notes_routes
 
 client = TestClient(main.app)
 
 
 @pytest.fixture(autouse=True)
 def empty_store() -> Iterator[None]:
-    main.notes.clear()
+    notes_routes.notes.clear()
     yield
-    main.notes.clear()
+    notes_routes.notes.clear()
 
 
 def test_create_note() -> None:
@@ -112,7 +113,7 @@ def test_unexpected_error_returns_safe_500() -> None:
     def broken() -> Note:
         raise RuntimeError("database password is hunter2")
 
-    main.app.dependency_overrides[main.get_note_or_404] = broken
+    main.app.dependency_overrides[notes_routes.get_note_or_404] = broken
     try:
         response = TestClient(main.app, raise_server_exceptions=False).get("/notes/1")
     finally:
