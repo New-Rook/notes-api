@@ -1,23 +1,71 @@
-from collections.abc import Iterator
+import uuid
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
-from notes_api import main
-from notes_api.models import Note
+from notes_api import db, main, owner
 from notes_api.routers import notes as notes_routes
+from notes_api.tables import NoteRow
 
 client = TestClient(main.app)
 
+# TestClient runs each request on a new event loop, and a pooled connection
+# can't move between loops. NullPool opens a fresh connection every time.
+test_engine = create_async_engine(db.DATABASE_URL, poolclass=NullPool)
+TestSession = async_sessionmaker(test_engine, expire_on_commit=False)
+setup_engine = create_engine(db.DATABASE_URL, poolclass=NullPool)
+
+
+async def get_test_session() -> AsyncIterator[AsyncSession]:
+    async with TestSession() as session:
+        yield session
+
 
 @pytest.fixture(autouse=True)
-def empty_store() -> Iterator[None]:
-    notes_routes.notes.clear()
+def test_dependencies() -> Iterator[None]:
+    main.app.dependency_overrides[db.get_session] = get_test_session
+    main.app.dependency_overrides[owner.get_owner_id] = uuid.uuid4
     yield
-    notes_routes.notes.clear()
+    main.app.dependency_overrides.clear()
 
 
-def test_create_note() -> None:
+@pytest.fixture(scope="session")
+def tester_id() -> uuid.UUID:
+    with setup_engine.begin() as conn:
+        found = conn.scalar(
+            text("select id from auth.users where email = 'tester@example.com'")
+        )
+        if found is None:
+            pytest.fail("Create tester@example.com in Studio first")
+        conn.execute(
+            text(
+                "insert into profiles (id, display_name) values (:id, 'tester') "
+                "on conflict (id) do nothing"
+            ),
+            {"id": found},
+        )
+    return uuid.UUID(str(found))
+
+
+def delete_notes_of(user_id: uuid.UUID) -> None:
+    with setup_engine.begin() as conn:
+        conn.execute(text("delete from notes where owner_id = :id"), {"id": user_id})
+
+
+@pytest.fixture
+def as_tester(tester_id: uuid.UUID) -> Iterator[uuid.UUID]:
+    delete_notes_of(tester_id)
+    main.app.dependency_overrides[owner.get_owner_id] = lambda: tester_id
+    yield tester_id
+    delete_notes_of(tester_id)
+
+
+@pytest.mark.db
+def test_create_note(as_tester: uuid.UUID) -> None:
     response = client.post("/notes", json={"title": "Shopping", "body": "Milk"})
     assert response.status_code == 201
     data = response.json()
@@ -25,8 +73,9 @@ def test_create_note() -> None:
     assert data["body"] == "Milk"
 
 
+@pytest.mark.db
 def test_read_missing_note_returns_404() -> None:
-    response = client.get("/notes/999")
+    response = client.get(f"/notes/{uuid.uuid4()}")
     assert response.status_code == 404
 
 
@@ -42,7 +91,8 @@ def test_create_note_with_id_returns_422() -> None:
     assert response.status_code == 422
 
 
-def test_list_notes_filters_by_q() -> None:
+@pytest.mark.db
+def test_list_returns_notes_and_q_filters_them(as_tester: uuid.UUID) -> None:
     for title in ["Shopping list", "Workshop ideas", "Gym plan"]:
         client.post("/notes", json={"title": title})
 
@@ -60,21 +110,23 @@ def test_list_notes_filters_by_q() -> None:
     assert len(response.json()) == 0
 
 
-def test_read_note_returns_its_title() -> None:
+@pytest.mark.db
+def test_read_note_returns_it(as_tester: uuid.UUID) -> None:
     response = client.post("/notes", json={"title": "Shopping", "body": "Milk"})
     note_id = response.json()["id"]
     response = client.get(f"/notes/{note_id}")
     assert response.status_code == 200
     assert response.json()["title"] == "Shopping"
 
-    response = client.get(f"/notes/{note_id + 1}")
+    response = client.get(f"/notes/{uuid.uuid4()}")
     assert response.status_code == 404
 
     response = client.get("/notes/abc")
     assert response.status_code == 422
 
 
-def test_patch_title_keeps_body() -> None:
+@pytest.mark.db
+def test_patch_with_only_a_title_keeps_the_body(as_tester: uuid.UUID) -> None:
     response = client.post("/notes", json={"title": "Shopping", "body": "Milk"})
     note_id = response.json()["id"]
     response = client.patch(f"/notes/{note_id}", json={"title": "Big list"})
@@ -90,7 +142,8 @@ def test_patch_title_keeps_body() -> None:
     assert response.status_code == 200
 
 
-def test_deleted_note_returns_404() -> None:
+@pytest.mark.db
+def test_deleted_note_is_gone(as_tester: uuid.UUID) -> None:
     response = client.post("/notes", json={"title": "Shopping", "body": "Milk"})
     note_id = response.json()["id"]
 
@@ -101,8 +154,9 @@ def test_deleted_note_returns_404() -> None:
     assert response.status_code == 404
 
 
+@pytest.mark.db
 def test_missing_note_uses_error_shape() -> None:
-    response = client.get("/notes/999")
+    response = client.get(f"/notes/{uuid.uuid4()}")
     assert response.status_code == 404
     assert response.json() == {
         "error": {"code": "not_found", "message": "Note not found"}
@@ -110,14 +164,13 @@ def test_missing_note_uses_error_shape() -> None:
 
 
 def test_unexpected_error_returns_safe_500() -> None:
-    def broken() -> Note:
+    def broken() -> NoteRow:
         raise RuntimeError("database password is hunter2")
 
     main.app.dependency_overrides[notes_routes.get_note_or_404] = broken
-    try:
-        response = TestClient(main.app, raise_server_exceptions=False).get("/notes/1")
-    finally:
-        main.app.dependency_overrides.clear()
+
+    response = TestClient(main.app, raise_server_exceptions=False).get("/notes/1")
+
     assert response.status_code == 500
     assert response.json() == {
         "error": {"code": "internal_error", "message": "Something went wrong"}
@@ -178,3 +231,26 @@ def test_cors_options_for_not_allowed_origins_returns_400() -> None:
         },
     )
     assert response.status_code == 400
+
+
+def test_id_that_is_not_a_uuid_returns_422() -> None:
+    response = client.get("/notes/999")
+    assert response.status_code == 422
+
+
+@pytest.mark.db
+def test_patch_cannot_change_owner(as_tester: uuid.UUID) -> None:
+    response = client.post("/notes", json={"title": "Shopping", "body": "Milk"})
+    note_id = response.json()["id"]
+    response = client.patch(
+        f"/notes/{note_id}",
+        json={"title": "My Shopping", "body": "Milk", "owner_id": str(uuid.uuid4())},
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.db
+def test_other_peoples_notes_are_not_found(as_tester: uuid.UUID) -> None:
+    created = client.post("/notes", json={"title": "Private"}).json()
+    main.app.dependency_overrides[owner.get_owner_id] = uuid.uuid4
+    assert client.get(f"/notes/{created['id']}").status_code == 404
