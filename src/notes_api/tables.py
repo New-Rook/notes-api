@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Index,
     MetaData,
     Table,
     Text,
@@ -14,7 +15,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -56,25 +57,6 @@ class ProfileRow(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-class NoteRow(Base):
-    __tablename__ = "notes"
-    __table_args__ = (
-        CheckConstraint("char_length(title) between 1 and 200", name="title_length"),
-        CheckConstraint("char_length(body) <= 10000", name="body_length"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        primary_key=True, server_default=func.gen_random_uuid()
-    )
-    owner_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("profiles.id", ondelete="CASCADE"), index=True
-    )
-    title: Mapped[str]
-    body: Mapped[str] = mapped_column(server_default=text("''"))
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
-
-
 class TagRow(Base):
     __tablename__ = "tags"
     __table_args__ = (
@@ -90,6 +72,30 @@ class TagRow(Base):
     )
     name: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class NoteRow(Base):
+    __tablename__ = "notes"
+    __table_args__ = (
+        CheckConstraint("char_length(title) between 1 and 200", name="title_length"),
+        CheckConstraint("char_length(body) <= 10000", name="body_length"),
+        # One index for "this owner's notes, newest first", including the cursor.
+        Index("ix_notes_owner_id_created_at_id", "owner_id", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=func.gen_random_uuid()
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE")
+    )
+    title: Mapped[str]
+    body: Mapped[str] = mapped_column(server_default=text("''"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # The note's tags, through the note_tags table. lazy="raise" means a query
+    # must ask for them, so forgetting turns into a clear error, not a hidden query.
+    tags: Mapped[list[TagRow]] = relationship(secondary="note_tags", lazy="raise")
 
 
 note_tags = Table(

@@ -51,17 +51,27 @@ def tester_id() -> uuid.UUID:
     return uuid.UUID(str(found))
 
 
-def delete_notes_of(user_id: uuid.UUID) -> None:
+def delete_data_of(user_id: uuid.UUID) -> None:
     with setup_engine.begin() as conn:
         conn.execute(text("delete from notes where owner_id = :id"), {"id": user_id})
+        conn.execute(text("delete from tags where owner_id = :id"), {"id": user_id})
+
+
+def add_notes_in_one_transaction(owner_id: uuid.UUID, count: int) -> None:
+    # One transaction means one now(), so every note gets the same created_at.
+    with setup_engine.begin() as conn:
+        conn.execute(
+            text("insert into notes (owner_id, title) values (:id, :title)"),
+            [{"id": owner_id, "title": f"Note {n}"} for n in range(1, count + 1)],
+        )
 
 
 @pytest.fixture
 def as_tester(tester_id: uuid.UUID) -> Iterator[uuid.UUID]:
-    delete_notes_of(tester_id)
+    delete_data_of(tester_id)
     main.app.dependency_overrides[owner.get_owner_id] = lambda: tester_id
     yield tester_id
-    delete_notes_of(tester_id)
+    delete_data_of(tester_id)
 
 
 @pytest.mark.db
@@ -98,16 +108,16 @@ def test_list_returns_notes_and_q_filters_them(as_tester: uuid.UUID) -> None:
 
     response = client.get("/notes")
     assert response.status_code == 200
-    assert len(response.json()) == 3
+    assert len(response.json()["items"]) == 3
 
     response = client.get("/notes", params={"q": "shop"})
     assert response.status_code == 200
-    titles = {note["title"] for note in response.json()}
+    titles = {note["title"] for note in response.json()["items"]}
     assert titles == {"Shopping list", "Workshop ideas"}
 
     response = client.get("/notes", params={"q": "nonotes"})
     assert response.status_code == 200
-    assert len(response.json()) == 0
+    assert len(response.json()["items"]) == 0
 
 
 @pytest.mark.db
@@ -254,3 +264,47 @@ def test_other_peoples_notes_are_not_found(as_tester: uuid.UUID) -> None:
     created = client.post("/notes", json={"title": "Private"}).json()
     main.app.dependency_overrides[owner.get_owner_id] = uuid.uuid4
     assert client.get(f"/notes/{created['id']}").status_code == 404
+
+
+def test_bad_cursor_returns_400() -> None:
+    response = client.get("/notes", params={"cursor": "not-a-cursor"})
+    assert response.status_code == 400
+    assert response.json() == {
+        "error": {"code": "bad_request", "message": "Invalid cursor"}
+    }
+
+
+def test_too_many_tags_returns_422() -> None:
+    tags = [f"tag{n}" for n in range(11)]
+    response = client.post("/notes", json={"title": "Busy", "tags": tags})
+    assert response.status_code == 422
+
+
+@pytest.mark.db
+def test_note_saves_its_tags(as_tester: uuid.UUID) -> None:
+    created = client.post(
+        "/notes", json={"title": "Tagged", "tags": ["Work", " home "]}
+    ).json()
+    assert created["tags"] == ["home", "work"]
+    assert client.get(f"/notes/{created['id']}").json()["tags"] == ["home", "work"]
+
+
+@pytest.mark.db
+def test_pages_cover_every_note_once(as_tester: uuid.UUID) -> None:
+    add_notes_in_one_transaction(as_tester, 5)
+    titles: list[str] = []
+    params: dict[str, str | int] = {"limit": 2}
+    for _ in range(10):  # a safety net, so a bug can't loop for ever
+        page = client.get("/notes", params=params).json()
+        titles += [note["title"] for note in page["items"]]
+        if page["next_cursor"] is None:
+            break
+        params["cursor"] = page["next_cursor"]
+    assert sorted(titles) == ["Note 1", "Note 2", "Note 3", "Note 4", "Note 5"]
+
+
+@pytest.mark.db
+def test_patch_replaces_tags(as_tester: uuid.UUID) -> None:
+    created = client.post("/notes", json={"title": "Plans", "tags": ["work"]}).json()
+    response = client.patch(f"/notes/{created['id']}", json={"tags": ["home"]})
+    assert response.json()["tags"] == ["home"]
