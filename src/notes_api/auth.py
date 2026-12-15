@@ -5,6 +5,7 @@ import os
 import uuid
 from typing import Annotated, Any, Protocol
 
+import httpx
 import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -17,8 +18,10 @@ from notes_api.tables import ProfileRow
 
 logger = logging.getLogger(__name__)
 
+
 # Your local Supabase. Session 5 moves these into proper settings.
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "http://127.0.0.1:54321")
+PUBLISHABLE_KEY = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
 ISSUER = f"{SUPABASE_URL}/auth/v1"
 AUDIENCE = "authenticated"
 ALGORITHMS = ["ES256"]
@@ -73,6 +76,14 @@ def unauthorized(message: str) -> HTTPException:
     )
 
 
+def unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail="Can't check sign-in right now",
+        headers={"Retry-After": "30"},
+    )
+
+
 async def bearer_token(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> str:
@@ -91,9 +102,7 @@ def verified_user(
         return decode_access_token(token, keys)
     except jwt.PyJWKClientConnectionError:
         logger.warning("Couldn't download Supabase's public keys")
-        raise HTTPException(
-            status_code=503, detail="Can't check sign-in right now"
-        ) from None
+        raise unavailable() from None
     except (jwt.PyJWTError, ValidationError) as exc:
         logger.info("Rejected a token: %s", exc)
         raise unauthorized("Invalid or expired token") from None
@@ -125,3 +134,31 @@ async def current_user(user: VerifiedUser, session: SessionDep) -> User:
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+async def session_is_live(token: str) -> bool:
+    """Ask Supabase Auth whether the session behind this token still exists."""
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        response = await client.get(
+            f"{ISSUER}/user",
+            headers={"apikey": PUBLISHABLE_KEY, "Authorization": f"Bearer {token}"},
+        )
+    if response.status_code >= 500:
+        response.raise_for_status()
+    return response.status_code == 200
+
+
+async def live_user(user: VerifiedUser, token: BearerToken) -> User:
+    try:
+        live = await session_is_live(token)
+    except httpx.HTTPError:
+        logger.warning("Couldn't reach Supabase Auth to check a session")
+        raise unavailable() from None
+
+    if not live:
+        raise unauthorized("Your session has ended. Sign in again.")
+
+    return user
+
+
+LiveUser = Annotated[User, Depends(live_user)]
