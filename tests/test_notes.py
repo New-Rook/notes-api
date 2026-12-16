@@ -2,6 +2,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -72,6 +73,11 @@ def as_tester(tester_id: uuid.UUID) -> Iterator[uuid.UUID]:
     main.app.dependency_overrides[owner.get_owner_id] = lambda: tester_id
     yield tester_id
     delete_data_of(tester_id)
+
+
+def act_as(user_id: uuid.UUID) -> None:
+    """Make the API treat every request as coming from this user."""
+    main.app.dependency_overrides[owner.get_owner_id] = lambda: user_id
 
 
 @pytest.mark.db
@@ -308,3 +314,74 @@ def test_patch_replaces_tags(as_tester: uuid.UUID) -> None:
     created = client.post("/notes", json={"title": "Plans", "tags": ["work"]}).json()
     response = client.patch(f"/notes/{created['id']}", json={"tags": ["home"]})
     assert response.json()["tags"] == ["home"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("method", "body"),
+    [("GET", None), ("PATCH", {"title": "Changed by an intruder"}), ("DELETE", None)],
+)
+def test_intruders_get_404_and_change_nothing(
+    as_tester: uuid.UUID, method: str, body: dict[str, str] | None
+) -> None:
+    note = client.post("/notes", json={"title": "Private"}).json()
+    act_as(uuid.uuid4())
+    response = client.request(method, f"/notes/{note['id']}", json=body)
+    assert response.status_code == 404
+    act_as(as_tester)
+    after = client.get(f"/notes/{note['id']}")
+    assert after.status_code == 200
+    assert after.json()["title"] == "Private"
+
+
+@pytest.mark.db
+def test_someone_elses_note_looks_like_a_missing_one(as_tester: uuid.UUID):
+    note = client.post("/notes", json={"title": "Private"}).json()
+    act_as(uuid.uuid4())
+    response_for_real_note = client.get(f"/notes/{note['id']}")
+    response_for_non_existent_note = client.get(f"/notes/{uuid.uuid4()}")
+    assert (
+        response_for_real_note.status_code
+        == response_for_non_existent_note.status_code
+        == 404
+    )
+    assert response_for_real_note.json() == response_for_non_existent_note.json()
+
+
+@pytest.mark.db
+def test_intruders_list_search_and_cursor_find_nothing(as_tester: uuid.UUID) -> None:
+    add_notes_in_one_transaction(as_tester, 3)
+    response = client.get("/notes", params={"limit": 2})
+    next_cursor = response.json()["next_cursor"]
+    assert next_cursor is not None
+    act_as(uuid.uuid4())
+    for params in [{}, {"q": "Note"}, {"cursor": next_cursor}]:
+        response = client.get("/notes", params=params)
+        assert response.status_code == 200, params
+        assert response.json()["items"] == [], params
+
+
+@pytest.mark.db
+def test_every_note_route_hides_other_peoples_notes(as_tester: uuid.UUID) -> None:
+    note = client.post("/notes", json={"title": "Private"}).json()
+
+    act_as(uuid.uuid4())
+
+    for context in iter_route_contexts(main.app.routes):
+        if not isinstance(context.original_route, APIRoute):
+            continue
+
+        assert context.methods is not None
+        assert context.path is not None
+
+        if "{note_id}" not in context.path:
+            continue
+
+        path = context.path.replace("{note_id}", note["id"])
+        for method in sorted(context.methods):
+            body = {"title": "Changed by an intruder"} if method == "PATCH" else None
+            response = client.request(method, path, json=body)
+            assert response.status_code == 404, f"{method} {context.path} let them in"
+
+    act_as(as_tester)
+    assert client.get(f"/notes/{note['id']}").json()["title"] == "Private"

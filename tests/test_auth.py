@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import time
 import uuid
 from collections.abc import Iterator
@@ -8,12 +9,15 @@ import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from jwt.algorithms import ECAlgorithm
 
 from notes_api import auth, main
 
 client = TestClient(main.app)
+# Routes anyone may call without signing in, as (method, path). Keep it short.
+PUBLIC_ROUTES: set[tuple[str, str]] = set()
 
 TEST_KEY = ec.generate_private_key(ec.SECP256R1())
 OTHER_KEY = ec.generate_private_key(ec.SECP256R1())
@@ -162,3 +166,17 @@ def test_supabase_unreachable_says_when_to_retry(
         "/me/session", headers={"Authorization": f"Bearer {make_token()}"}
     )
     assert response.headers["Retry-After"] == "30"
+
+
+def test_every_route_needs_a_token() -> None:
+    for context in iter_route_contexts(main.app.routes):
+        if not isinstance(context.original_route, APIRoute):
+            continue  # /docs and /openapi.json come from FastAPI itself
+        assert context.methods is not None
+        template = context.path
+        path = re.sub(r"\{[^}]*\}", str(uuid.uuid4()), template or "")
+        for method in sorted(context.methods):
+            if (method, template) in PUBLIC_ROUTES:
+                continue
+            response = client.request(method, path)
+            assert response.status_code == 401, f"{method} {template} needs no token"
