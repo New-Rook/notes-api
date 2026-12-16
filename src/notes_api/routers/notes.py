@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from notes_api.cursor import decode_cursor, encode_cursor
 from notes_api.db import SessionDep
-from notes_api.models import Note, NoteCreate, NotePage, NoteUpdate
+from notes_api.models import Note, NoteCreate, NotePage, NoteUpdate, PlainText
 from notes_api.owner import OwnerId
 from notes_api.tables import NoteRow, TagRow
 
@@ -57,7 +57,7 @@ async def list_notes(
     session: SessionDep,
     owner_id: OwnerId,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-    q: str | None = None,
+    q: Annotated[str | None, Query(max_length=100), PlainText] = None,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> NotePage:
     query = (

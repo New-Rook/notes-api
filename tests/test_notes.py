@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from notes_api import db, main, owner
+from notes_api.models import NoteCreate
 from notes_api.routers import notes as notes_routes
 from notes_api.tables import NoteRow
 
@@ -385,3 +386,31 @@ def test_every_note_route_hides_other_peoples_notes(as_tester: uuid.UUID) -> Non
 
     act_as(as_tester)
     assert client.get(f"/notes/{note['id']}").json()["title"] == "Private"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"title": "   "},
+        {"title": "a\u0000b"},
+        {"title": "Fine", "body": "bell\u0007"},
+        {"title": "Fine", "tags": ["ok", "bad\u001btag"]},
+        {"title": "Shop\N{ZERO WIDTH SPACE}ping"},
+    ],
+)
+def test_strange_text_gets_422(body: dict[str, object]) -> None:
+    response = client.post("/notes", json=body)
+    assert response.status_code == 422
+
+
+def test_titles_are_trimmed_and_bodies_keep_their_lines() -> None:
+    note = NoteCreate(title="  Shopping  ", body="eggs\n\tmilk\r\n")
+    assert note.title == "Shopping"
+    assert note.body == "eggs\n\tmilk\r\n"
+
+
+@pytest.mark.parametrize("q", ["a" * 101, "bad\u0000search"])
+def test_bad_search_gets_422(q: str) -> None:
+    response = client.get("/notes", params={"q": q})
+    assert response.status_code == 422
+    assert response.json()["error"]["fields"][0]["field"] == "query.q"

@@ -15,7 +15,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger("notes_api")
 
-app = FastAPI(title="Notes API")
+# The biggest valid note fits in 128 KiB, even written the longest way JSON
+# allows. A 1 MB body is far over.
+MAX_BODY_BYTES = 128 * 1024
+
+app = FastAPI(title="Notes API", max_body_size=MAX_BODY_BYTES)
 
 app.add_middleware(
     CORSMiddleware,
@@ -52,6 +56,7 @@ ERROR_CODES = {
     403: "forbidden",
     404: "not_found",
     405: "method_not_allowed",
+    413: "content_too_large",
     503: "service_unavailable",
 }
 
