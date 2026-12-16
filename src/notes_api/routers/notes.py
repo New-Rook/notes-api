@@ -125,3 +125,8 @@ async def update_note(
 async def delete_note(note: NoteDep, session: SessionDep) -> None:
     await session.delete(note)
     await session.commit()
+
+
+@router.get("/{note_id}/tags")
+async def read_note_tags(note: NoteDep) -> list[str]:
+    return sorted(tag.name for tag in note.tags)
