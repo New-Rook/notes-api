@@ -1,13 +1,16 @@
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from notes_api.auth import CurrentUser, LiveUser, unauthorized
 from notes_api.db import SessionDep
+from notes_api.limits import rate_limit_by_token
 from notes_api.tables import ProfileRow
 
-router = APIRouter(prefix="/me", tags=["me"])
+router = APIRouter(
+    prefix="/me", tags=["me"], dependencies=[Depends(rate_limit_by_token)]
+)
 
 
 class Me(BaseModel):

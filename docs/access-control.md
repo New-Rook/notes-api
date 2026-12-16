@@ -32,11 +32,21 @@ Last checked: (today's date)
 | Deny by default, except for public resources | Every route depends on the token chain, and `test_every_route_needs_a_token` fails if a new one doesn't. `PUBLIC_ROUTES` lists the deliberate exceptions, and it's empty. |
 | Build access control once and reuse it; keep CORS to a minimum | One chain (`bearer_token`, `verified_user`, `current_user`, `get_owner_id`) and one `NoteDep`, reused by every route. CORS allows a single origin (Week 1, Session 4). |
 | Enforce record ownership | The owner comes only from the token, every query filters on it, and an `owner_id` in a body gets a 422. |
-| Enforce business limits in the domain model | Pydantic limits on titles, bodies and tags, matched by check constraints in Postgres. Session 4 tightens them. |
+| Enforce business limits in the domain model | Pydantic limits matched by check constraints in Postgres, no blank titles or control characters, and at most 1,000 notes per user (test_note_cap_returns_409). |
 | No directory listing; keep `.git` and backups out of reach | The API serves no files, so there's nothing to list. When it's packaged in Week 5, `.git` and `.env` must stay out of the image. |
 | Log access control failures, and alert on repeats | Rejected tokens are logged with the reason (Session 2a). Someone else's note can't be told from a missing one without fetching it, so that 404 isn't logged as an attack. Alerts wait until the API is deployed. |
-| Rate-limit the API | Not yet: Session 4. |
+| Rate-limit the API |  60 requests a minute per user on every route, counted in memory (Session 4b). |
 | End sessions at sign-out; keep tokens short-lived | Supabase ends the session at sign-out, access tokens last an hour, and `LiveUser` checks the session on sensitive routes (Session 2b). |
 | Use established, declarative patterns | FastAPI dependencies, declared in each route's signature. Week 4 adds row-level security, so Postgres enforces ownership as well. |
 | Test access control in unit and integration tests | The intruder tests, the missing-note test, the route test, and Session 2b's token tests. |
 | Server-side request forgery (SSRF), now part of A01 | The API only calls Supabase (its public keys and `/auth/v1/user`), at addresses from its own settings. No user input ever becomes a URL the server fetches. |
+
+| OWASP's advice | How this API follows it, or when it will |
+| --- | --- |
+| Cap memory, CPU and processes with the platform the API runs on | Not yet: the API runs on your laptop. Once it's deployed in Week 5, the hosting platform's memory and CPU limits apply. |
+| Set maximum sizes for strings, arrays and request bodies | Every field has a limit (`Title`, `Body`, `TagName`, at most 10 tags, `q` 100 characters, `cursor` 200), control characters are refused everywhere, and the whole body is capped at 128 KiB. A body refused for its `Content-Length` gets Starlette's plain-text 413, the one error that doesn't use the usual shape. Tests: `test_strange_text_gets_422`, `test_bad_search_gets_422` and the two 413 tests. |
+| Limit how often each client can call | `rate_limit` and `rate_limit_by_token`: 60 requests a minute per user, across every route, answered with a 429 and `Retry-After`. Counted in memory, so it assumes one copy of the API. Test: `test_too_many_requests_get_429`. |
+| Tune limits per route; stricter for costly or sensitive ones | Partly: one limit for everything today. If you did the Bonus, summaries get 10 a day. `DELETE /me` in Session 5 deserves its own. |
+| Limit sensitive actions such as sign-in and password reset | These happen in Supabase Auth, which rate-limits them itself: see `[auth.rate_limit]` in `supabase/config.toml`. |
+| Cap how many records one request can return | `limit` is 1 to 100, and cursor pages never read the rows they skip (Week 2, Session 5). |
+| Set spending limits on paid third-party services | Only the Bonus calls a paid API, from a prepaid workspace with auto-reload off and a 1 US dollar monthly limit. |

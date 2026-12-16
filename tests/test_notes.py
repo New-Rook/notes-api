@@ -414,3 +414,15 @@ def test_bad_search_gets_422(q: str) -> None:
     response = client.get("/notes", params={"q": q})
     assert response.status_code == 422
     assert response.json()["error"]["fields"][0]["field"] == "query.q"
+
+
+@pytest.mark.db
+def test_note_cap_returns_409(
+    as_tester: uuid.UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(notes_routes, "MAX_NOTES_PER_USER", 3)
+    add_notes_in_one_transaction(as_tester, 3)
+    response = client.post("/notes", json={"title": "4th Note"})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "conflict"
+    assert len(client.get("/notes").json()["items"]) == 3

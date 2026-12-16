@@ -3,18 +3,21 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from notes_api.cursor import decode_cursor, encode_cursor
 from notes_api.db import SessionDep
+from notes_api.limits import rate_limit, rate_limit_by_note_creation
 from notes_api.models import Note, NoteCreate, NotePage, NoteUpdate, PlainText
 from notes_api.owner import OwnerId
 from notes_api.tables import NoteRow, TagRow
 
-router = APIRouter(prefix="/notes", tags=["notes"])
+router = APIRouter(prefix="/notes", tags=["notes"], dependencies=[Depends(rate_limit)])
+
+MAX_NOTES_PER_USER = 1_000
 
 
 async def get_note_or_404(
@@ -88,10 +91,20 @@ async def list_notes(
     )
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(rate_limit_by_note_creation)])
 async def create_note(
     payload: NoteCreate, session: SessionDep, owner_id: OwnerId
 ) -> Note:
+    number_of_notes = await session.scalar(
+        select(func.count()).select_from(NoteRow).where(NoteRow.owner_id == owner_id)
+    )
+    if (number_of_notes or 0) >= MAX_NOTES_PER_USER:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Number of notes limit ({MAX_NOTES_PER_USER}) reached."
+            "Delete some to create a new note.",
+        )
+
     tags = await find_or_create_tags(session, owner_id, payload.tags)
     note = NoteRow(owner_id=owner_id, tags=tags, **payload.model_dump(exclude={"tags"}))
     session.add(note)
