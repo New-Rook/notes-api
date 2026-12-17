@@ -9,6 +9,10 @@ updates:
     groups:
       python-packages:
         patterns: ["*"]
+    # supabase needs httpx below 0.29 for now: remove this once it allows 0.29.
+    ignore:
+      - dependency-name: "httpx"
+        versions: [">=0.29"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
