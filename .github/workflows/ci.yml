@@ -33,3 +33,5 @@ jobs:
 
       - name: Test
         run: uv run pytest -m "not db"
+        env:
+          SUPABASE_PUBLISHABLE_KEY: placeholder-not-a-real-key
