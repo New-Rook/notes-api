@@ -1,7 +1,6 @@
 """Who is making this request? Check the access token Supabase gave them."""
 
 import logging
-import os
 import uuid
 from typing import Annotated, Any, Protocol
 
@@ -14,15 +13,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from notes_api.db import SessionDep
+from notes_api.settings import get_settings
 from notes_api.tables import ProfileRow
 
 logger = logging.getLogger(__name__)
 
 
-# Your local Supabase. Session 5 moves these into proper settings.
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "http://127.0.0.1:54321")
-PUBLISHABLE_KEY = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
-ISSUER = f"{SUPABASE_URL}/auth/v1"
+settings = get_settings()
+ISSUER = f"{settings.supabase_url}/auth/v1"
 AUDIENCE = "authenticated"
 ALGORITHMS = ["ES256"]
 LEEWAY_SECONDS = 5
@@ -141,7 +139,10 @@ async def session_is_live(token: str) -> bool:
     async with httpx.AsyncClient(timeout=5.0) as client:
         response = await client.get(
             f"{ISSUER}/user",
-            headers={"apikey": PUBLISHABLE_KEY, "Authorization": f"Bearer {token}"},
+            headers={
+                "apikey": settings.supabase_publishable_key,
+                "Authorization": f"Bearer {token}",
+            },
         )
     if response.status_code >= 500:
         response.raise_for_status()

@@ -12,6 +12,7 @@ dependencies = [
     "fastapi[standard]>=0.165.0",
     "httpx>=0.28.1",
     "psycopg[binary]>=3.3.9",
+    "pydantic-settings>=2.16.3",
     "pyjwt[crypto]>=2.15.1",
     "sqlalchemy[asyncio]>=2.1.9",
 ]
@@ -35,6 +36,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.mypy]
 strict = true
+plugins = ["pydantic.mypy"]
 
 [tool.fastapi]
 entrypoint = "notes_api.main:app"
