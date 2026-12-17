@@ -13,7 +13,7 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from jwt.algorithms import ECAlgorithm
 
-from notes_api import auth, main
+from notes_api import admin, auth, main
 
 client = TestClient(main.app)
 # Routes anyone may call without signing in, as (method, path). Keep it short.
@@ -180,3 +180,51 @@ def test_every_route_needs_a_token() -> None:
                 continue
             response = client.request(method, path)
             assert response.status_code == 401, f"{method} {template} needs no token"
+
+
+def use_deleter(fail: bool = False) -> list[uuid.UUID]:
+    """Swap Supabase's admin API for a fake. Returns the ids it was asked to delete."""
+    deleted: list[uuid.UUID] = []
+
+    def fake_delete(user_id: uuid.UUID) -> None:
+        if fail:
+            raise admin.AdminUnavailable("Supabase is down")
+        deleted.append(user_id)
+
+    main.app.dependency_overrides[admin.get_account_deleter] = lambda: fake_delete
+    return deleted
+
+
+def call_delete_me(token: str) -> int:
+    response = client.delete("/me", headers={"Authorization": f"Bearer {token}"})
+    return response.status_code
+
+
+def test_delete_me_deletes_your_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_session_check(monkeypatch, True)
+    deleted = use_deleter()
+    user_id = uuid.uuid4()
+    assert call_delete_me(make_token(sub=str(user_id))) == 204
+    assert deleted == [user_id]
+
+
+def test_ended_session_deletes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_session_check(monkeypatch, False)
+    deleted = use_deleter()
+    assert call_delete_me(make_token()) == 401
+    assert deleted == []
+
+
+def test_supabase_down_gets_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_session_check(monkeypatch, True)
+    use_deleter(fail=True)
+    assert call_delete_me(make_token()) == 503
+
+
+def test_account_deletion_limit_gets_429(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_session_check(monkeypatch, True)
+    use_deleter(fail=True)
+    token = make_token()
+    assert [call_delete_me(token) for _ in range(4)] == [503, 503, 503, 429]

@@ -1,12 +1,16 @@
+import logging
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from notes_api.admin import AccountDeleterDep, AdminUnavailable
 from notes_api.auth import CurrentUser, LiveUser, unauthorized
 from notes_api.db import SessionDep
-from notes_api.limits import rate_limit_by_token
+from notes_api.limits import limit_account_deletion, rate_limit_by_token
 from notes_api.tables import ProfileRow
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/me", tags=["me"], dependencies=[Depends(rate_limit_by_token)]
@@ -35,3 +39,16 @@ class SessionStatus(BaseModel):
 @router.get("/session")
 async def check_session(user: LiveUser) -> SessionStatus:
     return SessionStatus(session_id=user.session_id)
+
+
+@router.delete("", status_code=204, dependencies=[Depends(limit_account_deletion)])
+def delete_me(user: LiveUser, delete_account: AccountDeleterDep) -> None:
+    """Delete the signed-in user's account, and everything in it."""
+    try:
+        delete_account(user.id)
+    except AdminUnavailable as exc:
+        logger.warning("Couldn't delete an account: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Can't delete your account right now. Try again later.",
+        ) from None

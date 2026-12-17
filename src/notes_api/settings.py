@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     sql_log: bool = False
     supabase_url: str = "http://127.0.0.1:54321"
     supabase_publishable_key: str
+    supabase_secret_key: SecretStr
     cors_origins: list[Origin] = ["http://localhost:5500"]
 
 

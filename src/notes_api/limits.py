@@ -50,6 +50,7 @@ def count_request(limiter: RateLimiter, user_id: uuid.UUID) -> None:
 
 limiter = RateLimiter(limit=60, window=60)
 note_creation_limiter = RateLimiter(limit=10, window=60)
+account_deletion_limiter = RateLimiter(limit=3, window=60 * 60)
 
 
 async def rate_limit(owner_id: OwnerId) -> None:
@@ -65,3 +66,8 @@ async def rate_limit_by_token(user: VerifiedUser) -> None:
 async def rate_limit_by_note_creation(owner_id: OwnerId) -> None:
     """For the POST /notes route."""
     count_request(note_creation_limiter, owner_id)
+
+
+async def limit_account_deletion(user: VerifiedUser) -> None:
+    """For the DELETE /me route."""
+    count_request(account_deletion_limiter, user.id)

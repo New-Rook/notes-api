@@ -7,3 +7,4 @@ from notes_api import limits
 def fresh_rate_limits() -> None:
     limits.limiter.reset()
     limits.note_creation_limiter.reset()
+    limits.account_deletion_limiter.reset()
