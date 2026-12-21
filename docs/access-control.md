@@ -50,3 +50,16 @@ Last checked: (today's date)
 | Limit sensitive actions such as sign-in and password reset | These happen in Supabase Auth, which rate-limits them itself: see `[auth.rate_limit]` in `supabase/config.toml`. |
 | Cap how many records one request can return | `limit` is 1 to 100, and cursor pages never read the rows they skip (Week 2, Session 5). |
 | Set spending limits on paid third-party services | Only the Bonus calls a paid API, from a prepaid workspace with auto-reload off and a 1 US dollar monthly limit. |
+
+## Database roles
+
+| Role | Logs in | Skips row-level security | Used by |
+| --- | --- | --- | --- |
+| `postgres` | Yes | Yes: owns every table, and has `BYPASSRLS` | You (psql, Studio, Alembic), and the API until Session 5 |
+| `anon` | No | No | Data API requests with only the publishable key |
+| `authenticated` | No | No | Data API requests with a signed-in user's token |
+| `service_role` | No | Yes: `BYPASSRLS` | Data API requests with the secret key |
+| `authenticator` | Yes | No | PostgREST, which switches into the three roles above |
+| `supabase_admin` | Yes | Yes: superuser | Supabase itself |
+
+Until Week 4 Session 5, the API connects as `postgres`, so its `owner_id` checks are the only thing between one user and another.
