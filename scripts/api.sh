@@ -19,6 +19,8 @@ data_as_bob() {
   data_api -H "Authorization: Bearer $BOB" "$@"
 }
 
+# IMPORTANT: This DB_URL is a mistake I made since it has the password for the database.
+# It's fine here since it is a local practice project but I should never do this in the future.
 DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
 fingerprint() {
   psql "$DB_URL" -tA -v email="$1" <<'SQL'
