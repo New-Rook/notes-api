@@ -1,5 +1,5 @@
 begin;
-select plan(2);
+select plan(3);
 
 select is_empty(
   $$select c.relname
@@ -21,6 +21,13 @@ select is_empty(
     where n.nspname = 'public' and p.prosecdef$$,
   'No function in public runs as its owner'
 );
+
+select is_empty(
+  $$select tablename from pg_tables
+    where schemaname = 'public' and not rowsecurity$$,
+  'Every table in public has row-level security on'
+);
+
 
 select * from finish();
 rollback;
