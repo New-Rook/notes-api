@@ -8,6 +8,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,3 +37,39 @@ jobs:
         env:
           SUPABASE_PUBLISHABLE_KEY: placeholder-not-a-real-key
           SUPABASE_SECRET_KEY: placeholder-not-a-real-key
+        
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.17"
+          
+      - name: Install the Supabase CLI
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: "3.4.0"
+
+      - name: Start Postgres
+        run: |
+          docker network create -o com.docker.network.bridge.host_binding_ipv4=127.0.0.1 local-network
+          supabase db start --network-id local-network
+        
+      - name: Install Python and dependencies
+        run: uv sync --locked
+
+      - name: Create the tables
+        run: uv run alembic upgrade head
+        env:
+          SUPABASE_PUBLISHABLE_KEY: placeholder-not-a-real-key
+          SUPABASE_SECRET_KEY: placeholder-not-a-real-key
+      
+      - name: Test row-level security
+        run: supabase test db --network-id local-network
