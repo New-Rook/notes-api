@@ -23,7 +23,9 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
-    database_url: SecretStr = SecretStr(
+    database_url: SecretStr
+    # Only for Alembic and for tests that check the database itself.
+    admin_database_url: SecretStr = SecretStr(
         "postgresql+psycopg://postgres:postgres@127.0.0.1:54322/postgres"
     )
     sql_log: bool = False

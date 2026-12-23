@@ -7,7 +7,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 from sqlalchemy.schema import SchemaItem
 
-from notes_api.db import DATABASE_URL
+from notes_api.db import ADMIN_DATABASE_URL
 from notes_api.tables import Base
 
 config = context.config
@@ -16,7 +16,7 @@ if config.config_file_name is not None:
 
 # Use the app's database URL instead of one written in alembic.ini.
 # A % in the URL has to be doubled for Alembic's config file format.
-config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
+config.set_main_option("sqlalchemy.url", ADMIN_DATABASE_URL.replace("%", "%%"))
 target_metadata = Base.metadata
 
 

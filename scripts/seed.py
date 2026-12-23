@@ -11,7 +11,7 @@ import uuid
 from sqlalchemy import delete
 from sqlalchemy.engine import make_url
 
-from notes_api.db import DATABASE_URL, SessionFactory, engine
+from notes_api.db import DATABASE_URL, SessionFactory, engine, run_as
 from notes_api.tables import NoteRow, TagRow
 
 NOTE_COUNT = 45
@@ -25,6 +25,7 @@ async def seed() -> None:
     owner_id = uuid.UUID(os.environ["DEV_OWNER_ID"])
 
     async with SessionFactory() as session:
+        run_as(session, owner_id)
         await session.execute(delete(NoteRow).where(NoteRow.owner_id == owner_id))
         await session.execute(delete(TagRow).where(TagRow.owner_id == owner_id))
         tags = [TagRow(owner_id=owner_id, name=name) for name in TAG_NAMES]

@@ -37,6 +37,7 @@ jobs:
         env:
           SUPABASE_PUBLISHABLE_KEY: placeholder-not-a-real-key
           SUPABASE_SECRET_KEY: placeholder-not-a-real-key
+          DATABASE_URL: postgresql+psycopg://notes_api:placeholder@127.0.0.1:54322/postgres
         
   database:
     runs-on: ubuntu-latest
@@ -70,6 +71,7 @@ jobs:
         env:
           SUPABASE_PUBLISHABLE_KEY: placeholder-not-a-real-key
           SUPABASE_SECRET_KEY: placeholder-not-a-real-key
-      
+          DATABASE_URL: postgresql+psycopg://notes_api:placeholder@127.0.0.1:54322/postgres
+
       - name: Test row-level security
         run: supabase test db --network-id local-network

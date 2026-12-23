@@ -19,11 +19,12 @@ client = TestClient(main.app)
 # can't move between loops. NullPool opens a fresh connection every time.
 test_engine = create_async_engine(db.DATABASE_URL, poolclass=NullPool)
 TestSession = async_sessionmaker(test_engine, expire_on_commit=False)
-setup_engine = create_engine(db.DATABASE_URL, poolclass=NullPool)
+setup_engine = create_engine(db.ADMIN_DATABASE_URL, poolclass=NullPool)
 
 
-async def get_test_session() -> AsyncIterator[AsyncSession]:
+async def get_test_session(owner_id: owner.OwnerId) -> AsyncIterator[AsyncSession]:
     async with TestSession() as session:
+        db.run_as(session, owner_id)
         yield session
 
 

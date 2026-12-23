@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from notes_api.admin import AccountDeleterDep, AdminUnavailable
-from notes_api.auth import CurrentUser, LiveUser, unauthorized
+from notes_api.auth import LiveUser, unauthorized
 from notes_api.db import SessionDep
 from notes_api.limits import limit_account_deletion, rate_limit_by_token
+from notes_api.owner import CurrentUser
 from notes_api.tables import ProfileRow
 
 logger = logging.getLogger(__name__)

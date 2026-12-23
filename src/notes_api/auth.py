@@ -9,12 +9,8 @@ import jwt
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ValidationError
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
 
-from notes_api.db import SessionDep
 from notes_api.settings import get_settings
-from notes_api.tables import ProfileRow
 
 logger = logging.getLogger(__name__)
 
@@ -107,31 +103,6 @@ def verified_user(
 
 
 VerifiedUser = Annotated[User, Depends(verified_user)]
-
-
-async def current_user(user: VerifiedUser, session: SessionDep) -> User:
-    """A verified user, with a profiles row made on their first request."""
-    profile = await session.get(ProfileRow, user.id)
-    if profile is None:
-        try:
-            await session.execute(
-                insert(ProfileRow)
-                .values(
-                    id=user.id,
-                    display_name=user.email.split("@")[0][:50] or "user",
-                )
-                .on_conflict_do_nothing(index_elements=["id"])
-            )
-            await session.commit()
-        except IntegrityError:
-            # A real token, but the account was deleted after it was issued.
-            await session.rollback()
-            raise unauthorized("This account no longer exists") from None
-
-    return user
-
-
-CurrentUser = Annotated[User, Depends(current_user)]
 
 
 async def session_is_live(token: str) -> bool:
